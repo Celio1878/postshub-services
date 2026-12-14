@@ -1,0 +1,11 @@
+PostHub Services
+Copyright 2026 Aldeon
+
+This product is licensed under the Apache License, Version 2.0.
+
+Third-party open-weight models referenced for local execution (downloaded on-demand by the user, never bundled):
+- Qwen/Qwen2.5-0.5B-Instruct-GGUF, Qwen/Qwen2.5-1.5B-Instruct-GGUF, Qwen/Qwen3-1.7B-GGUF, Qwen/Qwen3-4B-GGUF, Qwen3.5 (Apache-2.0)
+- black-forest-labs/FLUX.1-schnell (Apache-2.0)
+- Efficient-Large-Model/Sana_Sprint_0.6B_1024px_diffusers (Apache-2.0)
+- ggml-org/SmolVLM2-500M-Video-Instruct-GGUF (Apache-2.0)
+- Meta Llama 3.1 (Llama 3.1 Community License — host Ollama optional user-supplied model)

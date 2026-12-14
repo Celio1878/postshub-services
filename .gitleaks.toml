@@ -1,0 +1,10 @@
+title = "PostHub Services Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow documented template placeholders only"
+paths = [
+  '''^\.env\.example$''',
+]

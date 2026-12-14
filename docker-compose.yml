@@ -1,0 +1,26 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    network_mode: host
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      POSTHUB_HOST: 127.0.0.1
+      POSTHUB_PORT: 8010
+      POSTHUB_OLLAMA_URL: ${POSTHUB_OLLAMA_URL:-http://127.0.0.1:11434}
+      POSTHUB_HF_HOME: /app/hf_cache
+      HF_HOME: /app/hf_cache
+    volumes:
+      - ./data:/app/data
+      - ${POSTHUB_HF_HOME:-./hf_cache}:/app/hf_cache
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
