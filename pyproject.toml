@@ -4,7 +4,7 @@ version = "1.0.0"
 description = "Local-first FastAPI + SQLite WAL desktop orchestrator for PostHub — Ollama + Hugging Face Diffusers, Local RAG, Editorial Critic, Vision-to-Post, and 5-channel publishing"
 readme = "README.md"
 license = { text = "Apache-2.0" }
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.14"
 dependencies = [
     "fastapi>=0.115.0,<0.135.0",
     "uvicorn[standard]>=0.32.0",
