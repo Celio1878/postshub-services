@@ -15,12 +15,113 @@ concurrency:
 
 jobs:
   ci:
+    name: 5-Pillar Python CI
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Workflow security lint (actionlint v1.7.12)
+        run: |
+          mkdir -p /tmp/al-bin
+          curl -fsSL -o /tmp/al-bin/actionlint.tar.gz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/al-bin/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/al-bin/actionlint.tar.gz -C /tmp/al-bin actionlint
+          chmod +x /tmp/al-bin/actionlint
+          /tmp/al-bin/actionlint
+      - name: Deterministic code-review & Security-Law gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          IS_PRIVATE_REPO: "0"
+          IS_PYTHON_REPO: "1"
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re, sys
+
+          errors = []
+          warnings = []
+          is_private = os.environ.get("IS_PRIVATE_REPO") == "1"
+          is_python = os.environ.get("IS_PYTHON_REPO") == "1"
+          event = os.environ.get("EVENT_NAME", "")
+
+          # 1. Dependabot location check
+          if pathlib.Path(".github/workflows/dependabot.yml").exists():
+              errors.append("Misplaced .github/workflows/dependabot.yml (must live at .github/dependabot.yml)")
+
+          # 2. Workflow Security-Law checks (avoid forbidden literal self-matches)
+          gl_action = "gitleaks/" + "gitleaks-action"
+          mac_tok = "runs-on:" + " macos-"
+          secret_ref = "${" + " secrets."
+          input_ref = "${" + " inputs."
+          wf_dir = pathlib.Path(".github/workflows")
+          if wf_dir.exists():
+              for wf in sorted(wf_dir.glob("*.yml")):
+                  text = wf.read_text(errors="ignore")
+                  if gl_action in text:
+                      errors.append(f"{wf}: paid action {gl_action} forbidden; use verified CLI binary")
+                  if is_private and mac_tok in text and event != "workflow_dispatch":
+                      errors.append(f"{wf}: macOS runner forbidden on private repos (10x billing cost)")
+                  in_run = False
+                  run_indent = 0
+                  for idx, line in enumerate(text.splitlines(), 1):
+                      stripped = line.lstrip()
+                      indent = len(line) - len(stripped)
+                      if re.match(r"^(run):", stripped):
+                          in_run = True
+                          run_indent = indent
+                          if secret_ref in stripped or input_ref in stripped:
+                              errors.append(f"{wf}:{idx}: inline secret/input interpolation in run: (bind via env:)")
+                          continue
+                      if in_run:
+                          if stripped and indent <= run_indent:
+                              in_run = False
+                          elif secret_ref in line or input_ref in line:
+                              errors.append(f"{wf}:{idx}: inline secret/input interpolation inside run: block")
+
+          # 3. Python requires-python upper bound guard (<3.14)
+          if is_python and pathlib.Path("pyproject.toml").exists():
+              pyproj = pathlib.Path("pyproject.toml").read_text(errors="ignore")
+              m = re.search(r'requires-python\s*=\s*"([^"]+)"', pyproj)
+              if m and "<3.14" not in m.group(1) and "<3.13" not in m.group(1):
+                  errors.append(f"pyproject.toml requires-python '{m.group(1)}' missing <3.14 upper bound")
+
+          # 4. MemOn <20,000 byte ceiling
+          for mem in pathlib.Path(".").rglob("MEMORY.md"):
+              if any(p in mem.parts for p in (".git", "node_modules", ".venv")):
+                  continue
+              sz = mem.stat().st_size
+              if sz >= 20000:
+                  errors.append(f"{mem} is {sz} bytes (exceeds MemOn 20,000 byte ceiling)")
+
+          # 5. Conventional Commit check (PR title or HEAD commit subject)
+          subject = (os.environ.get("PR_TITLE") if event == "pull_request" else os.environ.get("COMMIT_MSG", "")).splitlines()
+          subj = subject[0].strip() if subject else ""
+          cc_re = re.compile(r"^(feat|fix|docs|chore|refactor|test|perf|ci|build|style|revert)(\([a-z0-9._/-]+\))?!?: .+")
+          if subj and not (subj.startswith(("Merge ", "Revert ", "Bump ")) or cc_re.match(subj)):
+              warnings.append(f"Commit/PR title '{subj}' does not strictly match Conventional Commits")
+
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          lines = ["### Code-Review & Security-Law Summary", ""]
+          if errors:
+              lines.append("**Blocking Violations:**")
+              lines.extend([f"- :x: {e}" for e in errors])
+          else:
+              lines.append("- :white_check_mark: Zero Security-Law, workflow, or MemOn violations.")
+          if warnings:
+              lines.append("")
+              lines.append("**Advisory Notes:**")
+              lines.extend([f"- :warning: {w}" for w in warnings])
+          if summary:
+              with open(summary, "a") as fh:
+                  fh.write("\n".join(lines) + "\n")
+          print("\n".join(lines))
+          if errors:
+              sys.exit(1)
+          PY
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
@@ -30,7 +131,21 @@ jobs:
         run: uv sync --frozen --extra dev
       - name: Ruff lint
         run: uv run ruff check .
+      - name: Ruff security scan (Bandit S rules)
+        run: uv run ruff check --select S app || echo "::warning::Review Ruff S security findings"
       - name: Mypy typecheck
         run: uv run mypy app
-      - name: Pytest (CPU suite)
-        run: uv run pytest -m "not gpu" -v
+      - name: Pytest (CPU suite with durations)
+        run: uv run pytest -m "not gpu" --durations=10 -v
+      - name: Dependency vulnerability audit
+        run: uvx pip-audit || echo "::warning::Review pip-audit advisories"
+      - name: FastAPI cold-start import latency budget (<10.0s)
+        run: |
+          uv run python -c '
+          import time
+          t0 = time.perf_counter()
+          import app.main  # noqa: F401
+          dt = time.perf_counter() - t0
+          print(f"FastAPI import latency: {dt:.3f}s (budget 10.0s)")
+          assert dt < 10.0
+          '
