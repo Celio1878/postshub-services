@@ -122,7 +122,7 @@ jobs:
           if errors:
               sys.exit(1)
           PY
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@v10
         with:
           enable-cache: true
       - name: Set up Python 3.12
